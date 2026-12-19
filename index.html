@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XANTUS VOICE METER</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#080d1b;color:#eef4ff;font-family:Arial,sans-serif;padding:20px}
+.app{max-width:520px;margin:auto}
+h1{text-align:center;color:#66caff;letter-spacing:2px}
+.sub{text-align:center;color:#8c9bb8;margin-bottom:24px}
+.panel{background:#131d32;border:1px solid #263a5d;border-radius:15px;padding:17px;margin:14px 0}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center}
+button,select{background:#1769a8;color:white;border:0;padding:12px;border-radius:9px;font-size:15px}
+button{cursor:pointer}
+button.stop{background:#a63855}
+select{width:100%;margin-top:12px}
+label{display:block;margin:18px 0 8px}
+input[type=range]{width:100%;accent-color:#45bdff}
+.value{color:#67d4ff}
+.meter{height:19px;background:#26344d;border-radius:20px;overflow:hidden;margin-top:12px}
+#bar{height:100%;width:0%;background:linear-gradient(90deg,#28d68a,#e5d34a,#ff536e);transition:width .08s}
+.note{font-size:13px;line-height:1.5;color:#aabbd4}
+.status{color:#69dfaa}
+</style>
+</head>
+<body>
+<main class="app">
+<h1>XANTUS VOICE METER</h1>
+<p class="sub">MICROPHONE EFFECTS STUDIO</p>
+<div class="panel">
+<div class="row"><b>🎙️ MICROPHONE</b><span id="status">Not started</span></div>
+<div class="row" style="margin-top:15px">
+<button id="start">Start microphone</button>
+<button id="stop" class="stop">Stop</button>
+</div>
+<p class="note">Allow microphone permission when your browser asks.</p>
+</div>
+<div class="panel">
+<div class="row"><b>📊 LIVE MICROPHONE LEVEL</b><span id="level">0%</span></div>
+<div class="meter"><div id="bar"></div></div>
+</div>
+<div class="panel">
+<b>⚡ VOICE PRESETS</b>
+<select id="preset">
+<option value="natural">Natural Voice</option>
+<option value="deep">Deep Voice</option>
+<option value="punchy">Punchy / Packgod-inspired</option>
+<option value="clear">Clear Voice</option>
+</select>
+</div>
+<div class="panel">
+<b>🎚️ CUSTOM AUDIO CONTROLS</b>
+<label>Microphone gain: <span class="value" id="gainv">1.5x</span></label>
+<input id="gain" type="range" min="0.5" max="3" step="0.1" value="1.5">
+<label>Bass: <span class="value" id="bassv">0 dB</span></label>
+<input id="bass" type="range" min="-12" max="12" step="1" value="0">
+<label>Treble: <span class="value" id="treblev">2 dB</span></label>
+<input id="treble" type="range" min="-12" max="12" step="1" value="2">
+<label>Compression: <span class="value" id="compv">3</span></label>
+<input id="comp" type="range" min="1" max="12" step="1" value="3">
+</div>
+<div class="panel">
+<b>🎧 AUDIO MONITOR</b>
+<p class="note">Processed microphone audio is played through your browser. Use headphones to avoid feedback.</p>
+<p class="note">These effects apply to browser monitoring, not directly to Discord.</p>
+<p class="note">Deep Voice changes the tone with EQ; it does not yet shift your actual vocal pitch.</p>
+</div>
+</main>
+<script>
+let stream=null,ctx=null,source=null,inputGain=null;
+let bassNode=null,trebleNode=null,compressor=null,outputGain=null;
+let analyser=null,raf=null;
+const $=id=>document.getElementById(id);
+function updateLabels(){
+ $('gainv').textContent=Number($('gain').value).toFixed(1)+'x';
+ $('bassv').textContent=$('bass').value+' dB';
+ $('treblev').textContent=$('treble').value+' dB';
+ $('compv').textContent=$('comp').value;
+}
+function updateAudio(){
+ updateLabels();
+ if(!ctx)return;
+ inputGain.gain.value=Number($('gain').value);
+ bassNode.gain.value=Number($('bass').value);
+ trebleNode.gain.value=Number($('treble').value);
+ compressor.ratio.value=Number($('comp').value);
+}
+['gain','bass','treble','comp'].forEach(id=>$(id).addEventListener('input',updateAudio));
+$('preset').addEventListener('change',()=>{
+ const presets={natural:[1.5,0,2,3],deep:[1.5,6,-3,5],punchy:[2,3,3,7],clear:[1.5,-1,5,4]};
+ const p=presets[$('preset').value];
+ ['gain','bass','treble','comp'].forEach((id,i)=>$(id).value=p[i]);
+ updateAudio();
+});
+function meter(){
+ if(!analyser)return;
+ const data=new Uint8Array(analyser.fftSize);
+ analyser.getByteTimeDomainData(data);
+ let sum=0;
+ for(let i=0;i<data.length;i++){const v=(data[i]-128)/128;sum+=v*v;}
+ const rms=Math.sqrt(sum/data.length);
+ const percent=Math.min(100,Math.round(rms*300));
+ $('bar').style.width=percent+'%';
+ $('level').textContent=percent+'%';
+ raf=requestAnimationFrame(meter);
+}
+$('start').onclick=async()=>{
+ try{
+  if(stream)return;
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false}});
+  ctx=new(window.AudioContext||window.webkitAudioContext)();
+  await ctx.resume();
+  source=ctx.createMediaStreamSource(stream);
+  inputGain=ctx.createGain();
+  bassNode=ctx.createBiquadFilter();bassNode.type='lowshelf';bassNode.frequency.value=180;
+  trebleNode=ctx.createBiquadFilter();trebleNode.type='highshelf';trebleNode.frequency.value=3500;
+  compressor=ctx.createDynamicsCompressor();compressor.threshold.value=-24;compressor.knee.value=20;compressor.attack.value=.005;compressor.release.value=.2;
+  outputGain=ctx.createGain();analyser=ctx.createAnalyser();analyser.fftSize=512;
+  source.connect(inputGain);inputGain.connect(bassNode);bassNode.connect(trebleNode);trebleNode.connect(compressor);compressor.connect(outputGain);outputGain.connect(analyser);analyser.connect(ctx.destination);
+  updateAudio();$('status').textContent='Microphone active';$('status').className='status';meter();
+ }catch(e){$('status').textContent='Microphone error: '+e.message;stream=null;}
+};
+$('stop').onclick=()=>{
+ if(raf)cancelAnimationFrame(raf);
+ if(stream)stream.getTracks().forEach(t=>t.stop());
+ if(ctx)ctx.close();
+ stream=null;ctx=null;source=null;analyser=null;
+ $('bar').style.width='0%';$('level').textContent='0%';$('status').textContent='Stopped';$('status').className='';
+};
+updateLabels();
+</script>
+</body>
+</html>
